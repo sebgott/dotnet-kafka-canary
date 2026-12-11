@@ -2,13 +2,13 @@ using System.Net;
 using System.Text;
 using Azure.Core.Pipeline;
 using Azure.Identity;
+using dotnet_kafka_canary.Shared;
 using Microsoft.AspNetCore.WebUtilities;
-using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace dotnet_kafka_canary.Tests;
 
-public sealed class KafkaOAuthTokenProviderTests
+public sealed class OAuthTokenProviderTests
 {
     [Fact]
     public async Task ExchangesProjectedTokenForKafkaAccessToken()
@@ -27,9 +27,7 @@ public sealed class KafkaOAuthTokenProviderTests
                 DisableInstanceDiscovery = true,
                 Transport = new HttpClientTransport(transport)
             });
-            var provider = new KafkaWorkloadIdentityTokenProvider(
-                credential,
-                Options.Create(new KafkaOptions { OAuthScope = "api://kafka/.default" }));
+            var provider = new WorkloadIdentityTokenProvider(credential, "api://kafka/.default");
 
             var startedAt = DateTimeOffset.UtcNow;
             var token = await provider.FetchTokenAsync();

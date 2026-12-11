@@ -1,8 +1,9 @@
+using dotnet_kafka_canary.Shared;
 using Prometheus;
 
-namespace dotnet_kafka_canary.Domain.Metrics;
+namespace dotnet_kafka_canary.Kafka;
 
-public static class FailureStage
+public static class KafkaFailureStage
 {
     public const string Produce = "produce";
     public const string Consume = "consume";
@@ -11,10 +12,9 @@ public static class FailureStage
     public static readonly string[] All = [Produce, Consume, Process];
 }
 
-public static class PrometheusMetrics
+public static class KafkaCanaryMetrics
 {
-    // 1 ms to ~131 s.
-    private static readonly double[] LatencyBuckets = Histogram.ExponentialBuckets(0.001, 2, 18);
+    private static readonly double[] LatencyBuckets = CanaryMetrics.LatencyBuckets;
 
     public static readonly Counter MessagesProduced = Prometheus.Metrics
         .CreateCounter("kafka_canary_messages_produced_total", "Total messages acknowledged by the broker");
@@ -45,10 +45,10 @@ public static class PrometheusMetrics
         .CreateHistogram("kafka_canary_roundtrip_seconds", "Time from produce to consume in seconds",
             new HistogramConfiguration { Buckets = LatencyBuckets });
 
-    static PrometheusMetrics()
+    static KafkaCanaryMetrics()
     {
         // Publish every stage at zero so rate() queries return data before the first failure.
-        foreach (var stage in FailureStage.All)
+        foreach (var stage in KafkaFailureStage.All)
             Failures.WithLabels(stage);
     }
 }

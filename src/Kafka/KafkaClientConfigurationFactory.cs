@@ -1,8 +1,9 @@
 using System.IdentityModel.Tokens.Jwt;
 using Confluent.Kafka;
+using dotnet_kafka_canary.Shared;
 using Microsoft.Extensions.Options;
 
-namespace dotnet_kafka_canary;
+namespace dotnet_kafka_canary.Kafka;
 
 public sealed record KafkaClientConfiguration(
     ClientConfig ClientConfig,
@@ -12,12 +13,12 @@ public sealed record KafkaClientConfiguration(
 public sealed class KafkaClientConfigurationFactory
 {
     private readonly KafkaOptions _options;
-    private readonly IKafkaOAuthTokenProvider _tokenProvider;
+    private readonly IOAuthTokenProvider _tokenProvider;
     private readonly ILogger<KafkaClientConfigurationFactory> _logger;
 
     public KafkaClientConfigurationFactory(
         IOptions<KafkaOptions> options,
-        IKafkaOAuthTokenProvider tokenProvider,
+        [FromKeyedServices(CanaryKeys.Kafka)] IOAuthTokenProvider tokenProvider,
         ILogger<KafkaClientConfigurationFactory> logger)
     {
         _options = options.Value;

@@ -3,35 +3,26 @@ using System.Diagnostics.CodeAnalysis;
 using CloudNative.CloudEvents;
 using CloudNative.CloudEvents.Extensions;
 using CloudNative.CloudEvents.Kafka;
-using CloudNative.CloudEvents.SystemTextJson;
 using Confluent.Kafka;
+using dotnet_kafka_canary.Shared;
 
-namespace dotnet_kafka_canary.Domain.CloudEvents;
+namespace dotnet_kafka_canary.Kafka;
 
 /// <summary>
 /// Maps canary messages to and from binary-mode CloudEvents on Kafka: CloudEvent attributes are
 /// carried as <c>ce_*</c> headers and the message value contains only the JSON data.
 /// </summary>
-public static class CanaryCloudEvents
+public static class KafkaCanaryCloudEvents
 {
     public const string EventType = "dotnet.kafka.canary.message.v1";
-    public const string DataContentType = "application/json";
-
-    // CloudEvents Distributed Tracing extension (ce_traceparent / ce_tracestate headers in binary mode).
-    public static readonly CloudEventAttribute TraceParentAttribute =
-        CloudEventAttribute.CreateExtension("traceparent", CloudEventAttributeType.String);
-
-    public static readonly CloudEventAttribute TraceStateAttribute =
-        CloudEventAttribute.CreateExtension("tracestate", CloudEventAttributeType.String);
+    public const string DataContentType = CanaryCloudEvents.DataContentType;
 
     public static readonly IReadOnlyList<CloudEventAttribute> ExtensionAttributes =
     [
         Partitioning.PartitionKeyAttribute,
-        TraceParentAttribute,
-        TraceStateAttribute
+        CanaryCloudEvents.TraceParentAttribute,
+        CanaryCloudEvents.TraceStateAttribute
     ];
-
-    private static readonly CloudEventFormatter Formatter = new JsonEventFormatter<CanaryMessage>();
 
     public static Uri CreateSource(string instanceId) => new($"urn:dotnet-kafka-canary:{instanceId}");
 
@@ -50,12 +41,12 @@ public static class CanaryCloudEvents
 
         if (activity is not null)
         {
-            cloudEvent[TraceParentAttribute] = activity.Id;
+            cloudEvent[CanaryCloudEvents.TraceParentAttribute] = activity.Id;
             if (!string.IsNullOrEmpty(activity.TraceStateString))
-                cloudEvent[TraceStateAttribute] = activity.TraceStateString;
+                cloudEvent[CanaryCloudEvents.TraceStateAttribute] = activity.TraceStateString;
         }
 
-        return cloudEvent.ToKafkaMessage(ContentMode.Binary, Formatter);
+        return cloudEvent.ToKafkaMessage(ContentMode.Binary, CanaryCloudEvents.Formatter);
     }
 
     public static bool TryRead(
@@ -69,7 +60,7 @@ public static class CanaryCloudEvents
         if (!message.IsCloudEvent())
             return false;
 
-        var parsed = message.ToCloudEvent(Formatter, ExtensionAttributes);
+        var parsed = message.ToCloudEvent(CanaryCloudEvents.Formatter, ExtensionAttributes);
         if (parsed.Data is not CanaryMessage canaryMessage)
             return false;
 

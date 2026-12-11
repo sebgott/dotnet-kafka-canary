@@ -1,8 +1,8 @@
 using System.Reflection;
 using System.Text;
 using Confluent.Kafka;
-using dotnet_kafka_canary.Domain.CloudEvents;
-using dotnet_kafka_canary.Domain.Metrics;
+using dotnet_kafka_canary.Kafka;
+using dotnet_kafka_canary.Shared;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -23,7 +23,7 @@ public sealed class KafkaCanaryFailureTests
             ? new ProduceException<string?, byte[]>(new Error(ErrorCode.Local_MsgTimedOut, "delivery timed out"),
                 new DeliveryResult<string?, byte[]>())
             : (Exception)new InvalidOperationException("delivery\nfailed");
-        var before = PrometheusMetrics.Failures.WithLabels(FailureStage.Produce).Value;
+        var before = KafkaCanaryMetrics.Failures.WithLabels(KafkaFailureStage.Produce).Value;
         var entry = await RunUntilFailure(
             (_, _) => throw exception,
             (_, args) => WaitForCancellation((CancellationToken)args![0]!));
@@ -34,7 +34,7 @@ public sealed class KafkaCanaryFailureTests
         Assert.Contains(kafkaError ? "error_code=Local_MsgTimedOut" : "reason=delivery failed", entry.Message);
         Assert.DoesNotContain('\n', entry.Message);
         Assert.Same(exception, entry.Exception);
-        Assert.Equal(before + 1, PrometheusMetrics.Failures.WithLabels(FailureStage.Produce).Value);
+        Assert.Equal(before + 1, KafkaCanaryMetrics.Failures.WithLabels(KafkaFailureStage.Produce).Value);
     }
 
     [Theory]
@@ -55,7 +55,7 @@ public sealed class KafkaCanaryFailureTests
             ? (Exception)new InvalidOperationException("consumer unavailable")
             : new ConsumeException(record, new Error(ErrorCode.Local_KeyDeserialization, "bad key"));
         var failed = false;
-        var before = PrometheusMetrics.Failures.WithLabels(FailureStage.Consume).Value;
+        var before = KafkaCanaryMetrics.Failures.WithLabels(KafkaFailureStage.Consume).Value;
         var entry = await RunUntilFailure(
             (_, args) => WaitForProduceCancellation((CancellationToken)args![2]!),
             (_, args) =>
@@ -73,7 +73,7 @@ public sealed class KafkaCanaryFailureTests
         Assert.Contains($"topic={Topic}", entry.Message);
         Assert.Contains(hasRecord ? "partition=2 offset=42" : "partition=unknown offset=unknown", entry.Message);
         Assert.Contains(scenario == "unexpected" ? "reason=consumer unavailable" : "reason=bad key", entry.Message);
-        Assert.Equal(before + 1, PrometheusMetrics.Failures.WithLabels(FailureStage.Consume).Value);
+        Assert.Equal(before + 1, KafkaCanaryMetrics.Failures.WithLabels(KafkaFailureStage.Consume).Value);
     }
 
     [Theory]
@@ -81,7 +81,7 @@ public sealed class KafkaCanaryFailureTests
     [InlineData(false)]
     public async Task ProcessAndCommitFailuresLogMessageAndLocation(bool malformed)
     {
-        var message = CanaryCloudEvents.ToKafkaMessage(new CanaryMessage(
+        var message = KafkaCanaryCloudEvents.ToKafkaMessage(new CanaryMessage(
             "instance", Guid.Parse(MessageId), DateTime.UtcNow));
         if (malformed)
             message.Value = Encoding.UTF8.GetBytes("invalid json");
@@ -94,7 +94,7 @@ public sealed class KafkaCanaryFailureTests
             Message = message
         };
         var consumed = false;
-        var before = PrometheusMetrics.Failures.WithLabels(FailureStage.Process).Value;
+        var before = KafkaCanaryMetrics.Failures.WithLabels(KafkaFailureStage.Process).Value;
         var entry = await RunUntilFailure(
             (_, args) => WaitForProduceCancellation((CancellationToken)args![2]!),
             (method, args) =>
@@ -116,7 +116,7 @@ public sealed class KafkaCanaryFailureTests
             Assert.Contains("reason=commit failed", entry.Message);
         else
             Assert.DoesNotContain("error_type=InvalidOperationException", entry.Message);
-        Assert.Equal(before + 1, PrometheusMetrics.Failures.WithLabels(FailureStage.Process).Value);
+        Assert.Equal(before + 1, KafkaCanaryMetrics.Failures.WithLabels(KafkaFailureStage.Process).Value);
     }
 
     private static async Task<LogEntry> RunUntilFailure(
@@ -132,7 +132,7 @@ public sealed class KafkaCanaryFailureTests
         {
             Topic = Topic,
             ProduceIntervalMs = 60_000
-        }), new KafkaClients(producerProxy, consumerProxy));
+        }), new KafkaClients(producerProxy, consumerProxy), new CanaryState());
 
         await service.StartAsync(CancellationToken.None);
         try

@@ -4,7 +4,7 @@ using Confluent.Kafka;
 using OpenTelemetry;
 using OpenTelemetry.Context.Propagation;
 
-namespace dotnet_kafka_canary.Domain.Tracing;
+namespace dotnet_kafka_canary.Kafka;
 
 public static class KafkaCanaryTelemetry
 {
@@ -34,7 +34,7 @@ public static class KafkaCanaryTelemetry
         activity.SetTag("messaging.kafka.message.key", key);
         activity.SetTag("messaging.message.id", messageId.ToString());
         activity.SetTag("cloudevents.event_id", messageId.ToString());
-        activity.SetTag("cloudevents.event_type", CloudEvents.CanaryCloudEvents.EventType);
+        activity.SetTag("cloudevents.event_type", KafkaCanaryCloudEvents.EventType);
         return activity;
     }
 

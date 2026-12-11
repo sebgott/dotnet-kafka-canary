@@ -1,19 +1,19 @@
-namespace dotnet_kafka_canary;
-
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
-public class KafkaCanaryHealthCheck : IHealthCheck
+namespace dotnet_kafka_canary.Shared;
+
+public sealed class CanaryHealthCheck(CanaryState state) : IHealthCheck
 {
+    private static readonly TimeSpan MaxRoundtripAge = TimeSpan.FromSeconds(30);
+
     public Task<HealthCheckResult> CheckHealthAsync(
         HealthCheckContext context,
         CancellationToken cancellationToken = default)
     {
-        var lastSuccess = KafkaCanaryService.LastSuccessUtc;
-
-        if (lastSuccess == DateTime.MinValue)
+        if (!state.HasSucceeded)
             return Task.FromResult(HealthCheckResult.Unhealthy("No successful roundtrip yet"));
 
-        if (DateTime.UtcNow - lastSuccess > TimeSpan.FromSeconds(30))
+        if (DateTime.UtcNow - state.LastSuccessUtc > MaxRoundtripAge)
             return Task.FromResult(HealthCheckResult.Unhealthy("No recent successful roundtrip"));
 
         return Task.FromResult(HealthCheckResult.Healthy());

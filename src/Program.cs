@@ -1,32 +1,15 @@
-using Azure.Identity;
-using Confluent.Kafka;
 using dotnet_kafka_canary;
-using dotnet_kafka_canary.Domain.Tracing;
-using Microsoft.Extensions.Options;
+using dotnet_kafka_canary.Kafka;
+using dotnet_kafka_canary.Mqtt;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Prometheus;
+using CanaryKeys = dotnet_kafka_canary.Shared.CanaryKeys;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services
-    .AddOptions<KafkaOptions>()
-    .BindConfiguration(KafkaOptions.SectionName)
-    .ValidateOnStart();
-builder.Services.AddSingleton<IValidateOptions<KafkaOptions>, KafkaOptionsValidator>();
-builder.Services.AddHttpClient();
-builder.Services.AddSingleton<IKafkaOAuthTokenProvider>(services =>
-{
-    var options = services.GetRequiredService<IOptions<KafkaOptions>>();
-    return options.Value is { SaslMechanism: SaslMechanism.OAuthBearer, UseWorkloadIdentity: true }
-        ? new KafkaWorkloadIdentityTokenProvider(new WorkloadIdentityCredential(), options)
-        : ActivatorUtilities.CreateInstance<KafkaOAuthTokenProvider>(services);
-});
-builder.Services.AddSingleton<KafkaClientConfigurationFactory>();
-builder.Services.AddSingleton<KafkaClientFactory>();
-builder.Services.AddSingleton(serviceProvider =>
-    serviceProvider.GetRequiredService<KafkaClientFactory>().Create());
-builder.Services.AddHostedService<KafkaCanaryService>();
+builder.Services.AddCanaries(builder.Configuration);
 
 builder.Services
     .AddOpenTelemetry()
@@ -35,7 +18,7 @@ builder.Services
     .WithTracing(tracing =>
     {
         tracing
-            .AddSource(KafkaCanaryTelemetry.ActivitySourceName)
+            .AddSource(KafkaCanaryTelemetry.ActivitySourceName, MqttCanaryTelemetry.ActivitySourceName)
             .AddAspNetCoreInstrumentation(options => options.Filter = context =>
                 !context.Request.Path.StartsWithSegments("/metrics") &&
                 !context.Request.Path.StartsWithSegments("/health"))
@@ -49,13 +32,25 @@ builder.Services
         }
     });
 
-builder.Services
-    .AddHealthChecks()
-    .AddCheck<KafkaCanaryHealthCheck>("kafka_canary");
-
 var app = builder.Build();
 
+// Healthy only when every enabled canary had a recent roundtrip; per-canary endpoints exist for enabled canaries.
 app.MapHealthChecks("/health/ready");
+if (CanaryServiceCollectionExtensions.IsKafkaEnabled(app.Configuration))
+{
+    app.MapHealthChecks("/health/ready/kafka", new HealthCheckOptions
+    {
+        Predicate = registration => registration.Tags.Contains(CanaryKeys.Kafka)
+    });
+}
+
+if (CanaryServiceCollectionExtensions.IsMqttEnabled(app.Configuration))
+{
+    app.MapHealthChecks("/health/ready/mqtt", new HealthCheckOptions
+    {
+        Predicate = registration => registration.Tags.Contains(CanaryKeys.Mqtt)
+    });
+}
 app.UseHttpsRedirection();
 app.MapMetrics();
 

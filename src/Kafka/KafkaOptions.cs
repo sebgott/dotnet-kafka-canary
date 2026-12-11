@@ -1,10 +1,12 @@
 using Confluent.Kafka;
 
-namespace dotnet_kafka_canary;
+namespace dotnet_kafka_canary.Kafka;
 
 public sealed class KafkaOptions
 {
     public const string SectionName = "KAFKA";
+
+    public bool Enabled { get; set; } = true;
 
     public string Topic { get; set; } = "onprem.test.canary-data.add.v1";
     public string BootstrapServers { get; set; } = "localhost:9092";

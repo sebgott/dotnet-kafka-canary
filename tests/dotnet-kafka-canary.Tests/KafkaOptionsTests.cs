@@ -1,4 +1,6 @@
 using Confluent.Kafka;
+using dotnet_kafka_canary.Kafka;
+using dotnet_kafka_canary.Shared;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -178,9 +180,9 @@ public sealed class KafkaOptionsTests
             NullLogger<KafkaClientConfigurationFactory>.Instance);
     }
 
-    private sealed class StubTokenProvider : IKafkaOAuthTokenProvider
+    private sealed class StubTokenProvider : IOAuthTokenProvider
     {
-        public Task<KafkaOAuthToken> FetchTokenAsync(CancellationToken cancellationToken = default)
+        public Task<OAuthToken> FetchTokenAsync(CancellationToken cancellationToken = default)
         {
             throw new NotSupportedException();
         }

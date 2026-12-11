@@ -1,4 +1,4 @@
-namespace dotnet_kafka_canary;
+namespace dotnet_kafka_canary.Shared;
 
 public record CanaryMessage(
     string InstanceId,
