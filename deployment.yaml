@@ -39,12 +39,12 @@ spec:
               value: "itx-test-mi-oauth-$(POD_NAME)"
             - name: KAFKA__SASLMECHANISM
               value: "OAuthBearer"
-            - name: KAFKA__CLIENTID
+            - name: CANARY_CLIENTID
               valueFrom:
                 secretKeyRef:
                   name: dummy-app-details
                   key: clientId
-            - name: KAFKA__CLIENTSECRET
+            - name: CANARY_CLIENTSECRET
               valueFrom:
                 secretKeyRef:
                   name: dummy-app-details

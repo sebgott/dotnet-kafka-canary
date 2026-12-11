@@ -11,7 +11,7 @@ spec:
     metadata:
       labels:
         app: mqtt-canary
-        # Required only for MQTT__USEWORKLOADIDENTITY=true (see below).
+        # Required only for KAFKA__USEWORKLOADIDENTITY=true (see below); same identity as the Kafka canary.
         # azure.workload.identity/use: "true"
       annotations:
         prometheus.io/scrape: "true"
@@ -60,28 +60,32 @@ spec:
               value: "300"
             - name: MQTT__PRODUCEINTERVALMS
               value: "1000"
-            # Entra ID JWT (client credentials) sent as the MQTT CONNECT password. The service principal needs
-            # the "hivemq.canary" app role (HiveMQ ESE maps the JWT roles claim to the file realm role).
+            # Entra ID JWT sent as the MQTT CONNECT password. Reuses CANARY_CLIENTID/CANARY_CLIENTSECRET and the
+            # KAFKA__ token endpoint, but requests a token for the separate HiveMQ resource app. Assign that
+            # resource app's "hivemq.canary" role to this client identity so it appears in the token's roles claim.
             - name: MQTT__AUTHMODE
               value: "OAuthBearer"
-            - name: MQTT__OAUTHCLIENTID
+            - name: CANARY_CLIENTID
               valueFrom:
                 secretKeyRef:
-                  name: mqtt-canary-app-details
+                  name: dummy-app-details
                   key: clientId
-            - name: MQTT__OAUTHCLIENTSECRET
+            - name: CANARY_CLIENTSECRET
               valueFrom:
                 secretKeyRef:
-                  name: mqtt-canary-app-details
+                  name: dummy-app-details
                   key: clientSecret
-            - name: MQTT__TOKENENDPOINT
-              value: "https://login.microsoftonline.com/572e9e76-6d35-4834-8655-e303435e11c0/oauth2/v2.0/token"
-            # Application ID URI of the app registration that defines the "hivemq.canary" app role.
+            - name: KAFKA__TOKENENDPOINT
+              value: "https://login.microsoftonline.com/a0662e96-1770-4f05-82d5-6a513fa8b7be/oauth2/v2.0/token"
+            - name: KAFKA__OAUTHSCOPE
+              value: "api://beee626e-b40e-442b-8629-e3563ed7982b/.default"
+            # Application ID URI of the HiveMQ resource app (not the Kafka resource app).
             - name: MQTT__OAUTHSCOPE
-              value: "api://<hivemq-app-registration>/.default"
-            # Alternative: Entra ID JWT via Azure Workload Identity (no client secret). Enable the pod label and
-            # service account above, remove MQTT__OAUTHCLIENTID/MQTT__OAUTHCLIENTSECRET/MQTT__TOKENENDPOINT.
-            # - name: MQTT__USEWORKLOADIDENTITY
+              value: "api://<hivemq-resource-app-id>/.default"
+            # Alternative: the Kafka canary's Workload Identity (deployment-workload-identity.yaml). Enable the
+            # pod label and service account above, remove CANARY_CLIENTID/CANARY_CLIENTSECRET and
+            # keep KAFKA__USEWORKLOADIDENTITY plus MQTT__OAUTHSCOPE.
+            # - name: KAFKA__USEWORKLOADIDENTITY
             #   value: "true"
             # Alternative: HiveMQ ESE file realm user.
             # - name: MQTT__AUTHMODE

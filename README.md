@@ -221,14 +221,14 @@ preventing indefinite pending messages.
 By default, OAuthBearer uses client-secret authentication and requires:
 
 ```text
-KAFKA__CLIENTID
-KAFKA__CLIENTSECRET
+CANARY_CLIENTID
+CANARY_CLIENTSECRET
 KAFKA__TOKENENDPOINT
 KAFKA__OAUTHSCOPE
 ```
 
 `deployment.yaml` shows a complete OAuthBearer deployment. Store
-`KAFKA__CLIENTSECRET` in a Kubernetes Secret rather than directly in the
+`CANARY_CLIENTSECRET` in a Kubernetes Secret rather than directly in the
 manifest.
 
 #### Microsoft Entra Workload Identity
@@ -310,6 +310,7 @@ roundtrip. Configuration uses the `MQTT` section:
 | `MQTT__PRODUCEINTERVALMS` | `1000` (1 message per second) | Fixed-rate publish interval |
 | `MQTT__TOKENREFRESHBEFOREEXPIRYMS` | `300000` (5 minutes) | Reconnect with a fresh access token this long before it expires |
 | `MQTT__AUTHMODE` | `OAuthBearer` | `None`, `UsernamePassword`, `OAuthBearer` or `X509` |
+| `MQTT__OAUTHSCOPE` | – | Required for `OAuthBearer`; HiveMQ resource app Application ID URI plus `/.default` (distinct from `KAFKA__OAUTHSCOPE`) |
 
 The canary reconnects automatically. While disconnected, publish ticks are
 skipped and counted in `mqtt_canary_messages_skipped_total` rather than sent
@@ -322,7 +323,7 @@ per pod: two clients with the same ID take over each other's session.
 
 | `MQTT__AUTHMODE` | Settings |
 | --- | --- |
-| `OAuthBearer` | Entra ID access token as the MQTT password. Client secret: `MQTT__OAUTHCLIENTID`, `MQTT__OAUTHCLIENTSECRET`, `MQTT__TOKENENDPOINT`, `MQTT__OAUTHSCOPE`. Workload Identity: `MQTT__USEWORKLOADIDENTITY=true` and `MQTT__OAUTHSCOPE` (must end with `/.default`). The MQTT username is `MQTT__USERNAME`, or the client ID when unset. |
+| `OAuthBearer` | Entra ID access token as the MQTT password. Reuses the canary identity (`CANARY_CLIENTID`, `CANARY_CLIENTSECRET`, `KAFKA__TOKENENDPOINT`, or `KAFKA__USEWORKLOADIDENTITY=true`) but requests a separate HiveMQ resource token with `MQTT__OAUTHSCOPE`. Kafka uses `KAFKA__OAUTHSCOPE`. The shared identity settings are used even when `KAFKA__ENABLED=false`. When both canaries run, they use separate tokens for their respective scopes. The MQTT username is `MQTT__USERNAME`, or the client ID when unset. |
 | `UsernamePassword` | `MQTT__USERNAME`, `MQTT__PASSWORD` (e.g. a HiveMQ ESE file realm user) |
 | `X509` | `MQTT__CLIENTCERTIFICATEPATH`, `MQTT__CLIENTKEYPATH` (PEM, e.g. the `tls.crt`/`tls.key` of a cert-manager Secret); requires TLS. Only the leaf certificate is sent, so the broker must trust its issuer directly. |
 | `None` | Anonymous (local testing only) |
@@ -337,32 +338,35 @@ counted in `mqtt_canary_connects_total` and, thanks to the persistent session,
 do not cause lost messages. Certificates are re-read on every reconnect.
 
 [`deployment-mqtt.yaml`](deployment-mqtt.yaml) shows an MQTT-only deployment
-against HiveMQ with Entra ID client credentials, and commented alternatives
-for Workload Identity, username/password and X.509. For Workload Identity,
-set up the federated credential as described for
-[Kafka](#microsoft-entra-workload-identity); if the HiveMQ tenant differs from
-the cluster's default tenant, add the `azure.workload.identity/tenant-id`
-annotation to the service account.
+(`KAFKA__ENABLED=false`) that reuses the `dummy-app-details` client credentials
+or the Kafka canary's Workload Identity service account (`itx-sa`) while using
+its own HiveMQ scope. It also has commented alternatives for username/password
+and X.509. To run both canaries in one pod, set `MQTT__ENABLED=true` in a Kafka
+deployment and add the MQTT connection settings, including
+`MQTT__OAUTHSCOPE`. No extra client credentials are needed.
 
 ### HiveMQ setup
 
 For the full step-by-step guide to connecting the canary to the staging and
 prod HiveMQ Platform, see [docs/hivemq-setup.md](docs/hivemq-setup.md). It
-covers the Entra app role, the canary identity, token verification, the ESE
-change, deployment, verification and troubleshooting. In short:
+covers the Entra app role, token verification, the ESE change, deployment,
+verification and troubleshooting. In short:
 
 The HiveMQ Enterprise Security Extension authorizes JWT clients by mapping the
-token's `roles` claim to a file realm role. To allow the canary:
+token's `roles` claim to a file realm role. The canary reuses the Kafka client
+identity but requests a token for the separate HiveMQ resource app, so the
+HiveMQ role is included in the token without changing the Kafka token scope.
+To allow the canary:
 
 1. Add the `hivemq.canary` MQTT role to `ese-file-realm.xml` with a permission
    on `v1/canary/dotnet-mqtt-canary/#` (QoS and activity `ALL`, retain
    `NOT_RETAINED`). This is done for the staging and prod overlays in
    `k8s-confluent-platform`.
-2. In Entra ID (the tenant of the HiveMQ JWT realm), define an app role
-   `hivemq.canary` (allowed member type: Applications) on the app registration
-   whose Application ID URI is used as `MQTT__OAUTHSCOPE`, and assign it to the
-   canary's service principal or managed identity. Grant admin consent so that
-   the role appears in the access token's `roles` claim.
+2. In Entra ID, define an app role `hivemq.canary` (allowed member type:
+   Applications) on the **HiveMQ resource app registration**, and assign it to
+   the Kafka canary's service principal or managed identity. Set
+   `MQTT__OAUTHSCOPE` to that app's Application ID URI plus `/.default`. The
+   Kafka canary continues using its separate `KAFKA__OAUTHSCOPE`.
 3. For X.509 authentication, ESE uses the certificate's subject CN as both
-   user and role, so issue the client certificate with CN `hivemq.canary`; for
+   user and role, so issue the client certificate with CN `hivemq.canary`. For
    username/password, add a file realm user with the same permission.

@@ -1,7 +1,9 @@
 # Connecting the MQTT canary to HiveMQ
 
 This guide shows how to run the MQTT canary against the HiveMQ Platform in the
-OT clusters (`k8s-confluent-platform`), using Entra ID JWT authentication as in
+OT clusters (`k8s-confluent-platform`). The canary authenticates with an Entra
+ID JWT, reusing the Kafka canary's **client identity** while requesting a
+token for a different resource app, as in
 [`deployment-mqtt.yaml`](../deployment-mqtt.yaml).
 
 | | Staging | Prod |
@@ -10,32 +12,51 @@ OT clusters (`k8s-confluent-platform`), using Entra ID JWT authentication as in
 | Server certificate | DigiCert (publicly trusted) | DigiCert (publicly trusted) |
 | HiveMQ namespace | `hivemq-platform` | `hivemq-platform` |
 | Flux Kustomization | `flux-system/hivemq-platform` | `flux-system/hivemq-platform` |
-| Entra tenant (ESE JWT realm) | `572e9e76-6d35-4834-8655-e303435e11c0` | `572e9e76-6d35-4834-8655-e303435e11c0` |
 
-The HiveMQ tenant is **not** the tenant used for the Kafka OAuth tokens in
-`deployment.yaml`.
+The client ID, secret, token endpoint and Workload Identity selection are
+shared through `KAFKA__` settings. Each canary requests its own resource scope:
+
+| Setting | Value |
+| --- | --- |
+| Shared client credentials | `CANARY_CLIENTID` / `CANARY_CLIENTSECRET`, from secret `dummy-app-details` |
+| Shared Workload Identity alternative | `KAFKA__USEWORKLOADIDENTITY=true`, service account `itx-sa` |
+| Shared token endpoint | `KAFKA__TOKENENDPOINT`, currently `https://login.microsoftonline.com/a0662e96-1770-4f05-82d5-6a513fa8b7be/oauth2/v2.0/token` |
+| Kafka resource scope | `KAFKA__OAUTHSCOPE`, `api://beee626e-b40e-442b-8629-e3563ed7982b/.default` |
+| HiveMQ resource scope | `MQTT__OAUTHSCOPE`, `<HiveMQ resource app Application ID URI>/.default` |
 
 ## How HiveMQ authenticates and authorizes the canary
 
-1. The canary gets an Entra ID access token, either with client credentials
-   or with Workload Identity. It sends the token as the MQTT CONNECT
-   **password**. The username is the client ID (the pod name) and is not used
-   for authentication.
+1. The canary uses the Kafka canary's client ID and secret (or Workload
+   Identity) and token endpoint, but requests a token with
+   `MQTT__OAUTHSCOPE` for the HiveMQ resource app. It sends that token as the
+   MQTT CONNECT **password**. The username is the MQTT client ID (pod name)
+   and is not used for authentication.
 2. The HiveMQ Enterprise Security Extension (ESE) listener pipeline is a chain
    of x509 → JWT → file realm. Without a client certificate, the connection
-   goes to the JWT realm. The JWT realm checks the token signature against
-   the tenant's JWKS. Tokens are accepted for 300 seconds after `exp`, then
-   the client is disconnected. The canary reconnects with a fresh token before
-   that happens (`MQTT__TOKENREFRESHBEFOREEXPIRYMS`).
-3. ESE maps the token's `roles` claim to a role in `ese-file-realm.xml`. The
+   goes to the JWT realm.
+3. The JWT realm checks the token signature using the JWKS configured for
+   tenant `572e9e76-…`. It currently does not check issuer or audience. The
+   token still needs to be requested for the HiveMQ resource app: Entra emits
+   that app's `hivemq.canary` application role in the token's `roles` claim.
+4. Tokens are accepted for 300 seconds after `exp`, then the client is
+   disconnected. The canary reconnects with a fresh token before that happens
+   (`MQTT__TOKENREFRESHBEFOREEXPIRYMS`).
+5. ESE maps the token's `roles` claim to a role in `ese-file-realm.xml`. The
    `hivemq.canary` role allows publish and subscribe on
    `v1/canary/dotnet-mqtt-canary/#`. Each canary pod uses the topic
    `v1/canary/dotnet-mqtt-canary/<pod name>`.
 
-> The JWT realm checks only the token signature and the role name. It does
-> not check audience or issuer. Any token from this tenant that has an app
-> role named `hivemq.canary` gets these permissions, so keep the role name
-> unique in the tenant.
+So the Entra change is to define `hivemq.canary` on the HiveMQ resource app and
+assign it to the Kafka canary's existing client identity. The MQTT canary then
+requests a HiveMQ-scoped token; the Kafka canary continues requesting its
+Kafka-scoped token.
+
+> Because the JWT realm checks only the signature and the role, any Entra
+> token with an app role named `hivemq.canary` gets these permissions. Keep
+> the role name unique.
+>
+> If the HiveMQ resource app uses custom signing keys, the JWT realm's
+> configured JWKS must be able to validate tokens signed with those keys.
 
 ## Prerequisites
 
@@ -53,22 +74,17 @@ The HiveMQ tenant is **not** the tenant used for the Kafka OAuth tokens in
   cluster as HiveMQ. The server certificate is only valid for the external
   name, so connecting to the in-cluster service
   `hivemq-mqtts.hivemq-platform.svc` fails host name validation.
-- **Entra permissions.** Either the `az` CLI with permission to manage app
-  registrations and app role assignments in tenant `572e9e76-…`, or an Entra
-  admin who can do steps 1–2.
+- **Entra permissions.** You need to edit app roles on the HiveMQ resource app
+  registration and assign them to the Kafka canary's service principal or
+  managed identity. The HiveMQ resource app must be available to the tenant
+  used by `KAFKA__TOKENENDPOINT`. If it is registered in another tenant, its
+  service principal and admin consent must be provisioned in that authority
+  tenant.
 
-## 1. Define the `hivemq.canary` app role
+## 1. Add the `hivemq.canary` app role to the HiveMQ resource app
 
-Define the role on the **resource** app registration. This is the app whose
-Application ID URI the canary requests a token for (`MQTT__OAUTHSCOPE`).
-
-- If an app registration already defines the HiveMQ roles used by other JWT
-  clients, use that one.
-- Otherwise, create a dedicated "HiveMQ API" app registration and set an
-  Application ID URI on it.
-
-In the Entra portal, open **App registrations → *HiveMQ resource app* → App
-roles → Create app role** and fill in:
+In the Entra portal, open **App registrations →
+*HiveMQ resource app* → App roles → Create app role** and fill in:
 
 | Field | Value |
 | --- | --- |
@@ -77,30 +93,27 @@ roles → Create app role** and fill in:
 | Value | `hivemq.canary` |
 | Description | `Publish/subscribe on v1/canary/dotnet-mqtt-canary/#` |
 
-Write down the resource app's **Application ID URI**, for example
-`api://<resource-app-client-id>`. The canary's scope is
-`<Application ID URI>/.default`.
+> **Warning:** `az ad app update --id <app-id> --app-roles @roles.json`
+> **replaces** all existing app roles. If you use it, first export the current roles with
+> `az ad app show --id <app-id> --query appRoles`. Then add the new role to
+> that list, with a new GUID as its `id`.
 
-> **Warning:** `az ad app update --id <resource-app-id> --app-roles @roles.json`
-> **replaces** all existing app roles. If you use it, first export the current
-> roles with `az ad app show --id <resource-app-id> --query appRoles`. Then
-> add the new role to that list, with a new GUID as its `id`.
+## 2. Assign the role to the Kafka canary identity
 
-## 2. Create the canary identity and assign the role
+Assign the role to the service principal that the Kafka canary authenticates
+as:
 
-### Option A: client secret (as in `deployment-mqtt.yaml`)
+- **Client credentials:** the app whose client ID is in `dummy-app-details`.
+- **Workload Identity:** the managed identity or app that is federated with
+  the `itx-sa` service account.
 
 ```sh
-TENANT=572e9e76-6d35-4834-8655-e303435e11c0
-RESOURCE_APP_ID=<resource-app-client-id>
+RESOURCE_APP_ID=<hivemq-resource-app-client-id>
+CANARY_APP_ID=$(kubectl -n <canary-namespace> get secret dummy-app-details \
+  -o jsonpath='{.data.clientId}' | base64 -d)
+# Workload Identity: use the client ID from the itx-sa
+# azure.workload.identity/client-id annotation instead.
 
-# Canary client app + service principal + secret
-CANARY_APP_ID=$(az ad app create --display-name mqtt-canary --query appId -o tsv)
-az ad sp create --id "$CANARY_APP_ID"
-CANARY_SECRET=$(az ad app credential reset --id "$CANARY_APP_ID" --display-name mqtt-canary \
-  --years 1 --query password -o tsv)
-
-# Assign the hivemq.canary app role to the canary service principal
 CANARY_SP_ID=$(az ad sp show --id "$CANARY_APP_ID" --query id -o tsv)
 RESOURCE_SP_ID=$(az ad sp show --id "$RESOURCE_APP_ID" --query id -o tsv)
 ROLE_ID=$(az ad sp show --id "$RESOURCE_APP_ID" \
@@ -113,57 +126,39 @@ az rest --method POST \
 About consent:
 
 - Assigning the app role directly, as above, counts as admin consent for this
-  application permission. It requires an admin role such as Cloud Application
-  Administrator.
+  application permission.
 - If you add the role as an API permission on the canary app instead, you
   must also click **Grant admin consent**.
 
-Track when the client secret expires. After it expires, the canary logs
-`stage=connect` failures and `/health/ready` reports unhealthy.
-
-### Option B: Workload Identity (no secret)
-
-1. Create a federated credential on a user-assigned managed identity or an
-   app registration. It needs:
-   - the cluster's OIDC issuer
-   - subject `system:serviceaccount:<namespace>:<service-account>`
-   - audience `api://AzureADTokenExchange`
-
-   This works the same way as for
-   [Kafka](../README.md#microsoft-entra-workload-identity).
-2. Assign `hivemq.canary` to the identity's service principal with the same
-   `az rest` call as in Option A. Set `principalId` to the identity's service
-   principal object ID.
-3. In `deployment-mqtt.yaml`:
-   - Set `MQTT__USEWORKLOADIDENTITY=true`.
-   - Remove `MQTT__OAUTHCLIENTID`, `MQTT__OAUTHCLIENTSECRET` and
-     `MQTT__TOKENENDPOINT`.
-   - Uncomment the `azure.workload.identity/use: "true"` pod label and
-     `serviceAccountName`.
-   - If the cluster's default Workload Identity tenant is not `572e9e76-…`,
-     annotate the service account with
-     `azure.workload.identity/tenant-id: 572e9e76-6d35-4834-8655-e303435e11c0`.
+The Kafka canary is not affected by the new role or scope. The MQTT canary
+gets a separate token for the HiveMQ resource app, using the same client
+identity.
 
 ## 3. Verify the token
 
 Request a token the same way the canary does, and check that the `roles`
-claim contains `hivemq.canary`:
+claim contains `hivemq.canary`. Keep the shared client credentials and token
+endpoint, but request the **HiveMQ** scope:
 
 ```sh
+TENANT=a0662e96-1770-4f05-82d5-6a513fa8b7be
+CANARY_SECRET=$(kubectl -n <canary-namespace> get secret dummy-app-details \
+  -o jsonpath='{.data.clientSecret}' | base64 -d)
+
 TOKEN=$(curl -s -X POST "https://login.microsoftonline.com/$TENANT/oauth2/v2.0/token" \
   -d grant_type=client_credentials \
   -d client_id="$CANARY_APP_ID" \
   --data-urlencode client_secret="$CANARY_SECRET" \
-  --data-urlencode scope="api://<resource-app-client-id>/.default" | jq -r .access_token)
+  --data-urlencode scope="api://<hivemq-resource-app-id>/.default" | jq -r .access_token)
 
 # Decode the JWT payload (base64url)
 echo "$TOKEN" | cut -d. -f2 | tr '_-' '/+' | awk '{ while (length($0) % 4) $0 = $0 "="; print }' \
   | base64 -d | jq '{aud, iss, roles, exp}'
 ```
 
-The output should include `"roles": ["hivemq.canary"]`. If `roles` is
-missing, either the app role assignment from step 2 is missing, or the token
-was requested for a different resource (wrong scope).
+The output should include `"hivemq.canary"` in `roles`, and `aud` should
+identify the HiveMQ resource app (not the Kafka API). New role assignments can
+take a few minutes to show up in tokens.
 
 ## 4. Add the role to HiveMQ ESE (`k8s-confluent-platform`)
 
@@ -231,28 +226,33 @@ Expected results:
 
 ## 6. Deploy the canary
 
-1. **Create the secret** in the canary namespace (Option A only). For anything
-   long-lived, use your normal secret management (External Secrets, Sealed
-   Secrets, …) instead of `kubectl create`:
+Deploy into the same namespace as the Kafka canary, so the
+`dummy-app-details` secret (or the `itx-sa` service account) can be reused.
+No new secret is needed.
 
-   ```sh
-   kubectl -n <canary-namespace> create secret generic mqtt-canary-app-details \
-     --from-literal=clientId="$CANARY_APP_ID" \
-     --from-literal=clientSecret="$CANARY_SECRET"
-   ```
-
-2. **Edit [`deployment-mqtt.yaml`](../deployment-mqtt.yaml):**
+1. **Edit [`deployment-mqtt.yaml`](../deployment-mqtt.yaml):**
    - `image`: the new tag from the prerequisites.
-   - `MQTT__OAUTHSCOPE`: `<Application ID URI>/.default` from step 1.
    - `MQTT__HOST`: change to `mqtt.ot.eda.banenor.no` for prod.
+   - `MQTT__OAUTHSCOPE`: set this to the HiveMQ resource app's Application ID
+     URI plus `/.default`. Leave `KAFKA__OAUTHSCOPE` set to the Kafka API
+     scope; the two scopes are intentionally different.
+   - **Workload Identity:**
+     - Uncomment the `azure.workload.identity/use` label and
+       `serviceAccountName: itx-sa`.
+     - Set `KAFKA__USEWORKLOADIDENTITY=true`.
+     - Remove `CANARY_CLIENTID`, `CANARY_CLIENTSECRET` and
+       `KAFKA__TOKENENDPOINT`.
    - Keep `MQTT__CLIENTID=$(POD_NAME)`. Client IDs must be unique per pod,
      because the canary uses a persistent session. Two pods with the same ID
      keep taking over each other's session.
 
-   To run both canaries in one pod instead, add the `MQTT__*` variables to an
-   existing Kafka deployment and set `MQTT__ENABLED=true`.
+   The client identity is configured with the `KAFKA__` settings. They are
+   used even though `KAFKA__ENABLED=false` in this manifest. To run both
+   canaries in one pod instead, set `MQTT__ENABLED=true` in the Kafka deployment
+   and add the MQTT connection settings, including `MQTT__OAUTHSCOPE`, from
+   `deployment-mqtt.yaml`. No extra client credentials are needed.
 
-3. **Apply the manifest:**
+2. **Apply the manifest:**
 
    ```sh
    kubectl -n <canary-namespace> apply -f deployment-mqtt.yaml
@@ -300,9 +300,9 @@ in `mqtt_canary_disconnects_total{reason}`.
 | --- | --- |
 | `stage=connect` with a timeout or `MqttCommunicationException` | No network path to `<host>:8883` (firewall or egress policy), or wrong host or port |
 | `stage=connect` with a TLS or certificate error | `MQTT__HOST` does not match the server certificate (for example, you used the in-cluster service name) |
-| `stage=connect` with `reason_code=BadUserNameOrPassword` or `NotAuthorized` | HiveMQ rejected the token, for example because it was issued by the wrong tenant (`MQTT__TOKENENDPOINT`) or has expired |
+| `stage=connect` with `reason_code=BadUserNameOrPassword` or `NotAuthorized` | HiveMQ rejected the token: an invalid signature (for example, the resource app uses custom signing keys) or an expired token |
 | `stage=connect` with an `HttpRequestException` or Azure `AuthenticationFailedException` | Getting the token failed: wrong client ID, secret or scope, an expired secret, or a Workload Identity federated credential that does not match the service account |
-| `stage=subscribe reason_code=NotAuthorized` | The token has no `hivemq.canary` role (steps 2–3), the role is not in `ese-file-realm.xml` yet (step 4), or `MQTT__TOPIC` is outside `v1/canary/dotnet-mqtt-canary/#` |
+| `stage=subscribe reason_code=NotAuthorized` | The token has no `hivemq.canary` role (steps 1–3), the role is not in `ese-file-realm.xml` yet (step 4), or `MQTT__TOPIC` is outside `v1/canary/dotnet-mqtt-canary/#` |
 | `stage=publish reason_code=NotAuthorized` | Same as the subscribe case. Also check that the role permission allows the configured `MQTT__QOS` |
 | Repeated disconnects with reason `SessionTakenOver` | Another client uses the same client ID. Make `MQTT__CLIENTID` unique per pod |
 | Disconnect with reason `NotAuthorized` about 5 minutes after the token expired | The token refresh failed. Look for `MQTT access token refresh failed` warnings |

@@ -31,14 +31,13 @@ public sealed class MqttOptions
     public int SessionExpirySeconds { get; set; } = 300;
     public int KeepAliveSeconds { get; set; } = 30;
 
+    /// <summary>
+    /// <see cref="MqttAuthMode.OAuthBearer"/> uses the identity credentials and token endpoint from the
+    /// <c>KAFKA</c> section, with a separate HiveMQ resource scope.
+    /// </summary>
     public MqttAuthMode AuthMode { get; set; } = MqttAuthMode.OAuthBearer;
     public string? Username { get; set; }
     public string? Password { get; set; }
-
-    public bool UseWorkloadIdentity { get; set; }
-    public string? OAuthClientId { get; set; }
-    public string? OAuthClientSecret { get; set; }
-    public string? TokenEndpoint { get; set; }
     public string? OAuthScope { get; set; }
 
     /// <summary>PEM client certificate and private key for <see cref="MqttAuthMode.X509"/>.</summary>

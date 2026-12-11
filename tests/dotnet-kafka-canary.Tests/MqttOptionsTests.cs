@@ -1,18 +1,52 @@
 using System.Text;
+using dotnet_kafka_canary.Kafka;
 using dotnet_kafka_canary.Mqtt;
 using dotnet_kafka_canary.Shared;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace dotnet_kafka_canary.Tests;
 
 public sealed class MqttOptionsTests
 {
-    private readonly MqttOptionsValidator _validator = new();
+    private readonly KafkaOptions _kafkaOptions = new()
+    {
+        ClientId = "client-id",
+        ClientSecret = "client-secret",
+        TokenEndpoint = "https://login.microsoftonline.com/tenant/oauth2/v2.0/token",
+        OAuthScope = "api://kafka/.default"
+    };
+
+    private readonly MqttOptionsValidator _validator;
+
+    public MqttOptionsTests()
+    {
+        _validator = new MqttOptionsValidator(Options.Create(_kafkaOptions));
+    }
 
     [Fact]
-    public void AcceptsOAuthClientCredentials()
+    public void AcceptsOAuthWithKafkaIdentity()
     {
         Assert.True(_validator.Validate(null, CreateValidOAuthOptions()).Succeeded);
+    }
+
+    [Fact]
+    public void RequiresHiveMqScopeSeparatelyFromKafkaScope()
+    {
+        _kafkaOptions.OAuthScope = null;
+        var options = CreateValidOAuthOptions();
+
+        Assert.True(_validator.Validate(null, options).Succeeded);
+    }
+
+    [Fact]
+    public void IgnoresKafkaIdentityForOtherAuthModes()
+    {
+        _kafkaOptions.ClientSecret = null;
+        var options = CreateValidOAuthOptions();
+        options.AuthMode = MqttAuthMode.None;
+
+        Assert.True(_validator.Validate(null, options).Succeeded);
     }
 
     [Theory]
@@ -20,6 +54,7 @@ public sealed class MqttOptionsTests
     [InlineData("client_id_slash")]
     [InlineData("qos")]
     [InlineData("workload_identity_scope")]
+    [InlineData("missing_mqtt_scope")]
     [InlineData("missing_client_secret")]
     [InlineData("username_password")]
     [InlineData("x509_without_tls")]
@@ -34,10 +69,11 @@ public sealed class MqttOptionsTests
             "qos" => Set(() => options.Qos = 3, "Qos must be 0, 1 or 2"),
             "workload_identity_scope" => Set(() =>
             {
-                options.UseWorkloadIdentity = true;
+                _kafkaOptions.UseWorkloadIdentity = true;
                 options.OAuthScope = "api://hivemq";
-            }, "must end with /.default"),
-            "missing_client_secret" => Set(() => options.OAuthClientSecret = null, "OAuthClientSecret is required"),
+            }, "MQTT:OAuthScope must end with /.default"),
+            "missing_mqtt_scope" => Set(() => options.OAuthScope = null, "MQTT:OAuthScope is required"),
+            "missing_client_secret" => Set(() => _kafkaOptions.ClientSecret = null, "CANARY_CLIENTSECRET is required"),
             "username_password" => Set(() => options.AuthMode = MqttAuthMode.UsernamePassword, "Username is required"),
             "x509_without_tls" => Set(() =>
             {
@@ -96,9 +132,6 @@ public sealed class MqttOptionsTests
         Host = "mqtt.example.com",
         ClientId = "canary-pod-1",
         AuthMode = MqttAuthMode.OAuthBearer,
-        OAuthClientId = "client-id",
-        OAuthClientSecret = "client-secret",
-        TokenEndpoint = "https://login.microsoftonline.com/tenant/oauth2/v2.0/token",
         OAuthScope = "api://hivemq/.default"
     };
 

@@ -1,8 +1,12 @@
+using dotnet_kafka_canary.Kafka;
 using Microsoft.Extensions.Options;
 
 namespace dotnet_kafka_canary.Mqtt;
 
-public sealed class MqttOptionsValidator : IValidateOptions<MqttOptions>
+/// <param name="kafkaOptions">
+/// The <c>KAFKA</c> section; its identity settings are used for <see cref="MqttAuthMode.OAuthBearer"/>.
+/// </param>
+public sealed class MqttOptionsValidator(IOptions<KafkaOptions> kafkaOptions) : IValidateOptions<MqttOptions>
 {
     public ValidateOptionsResult Validate(string? name, MqttOptions options)
     {
@@ -57,31 +61,9 @@ public sealed class MqttOptionsValidator : IValidateOptions<MqttOptions>
                 break;
 
             case MqttAuthMode.OAuthBearer:
-                Require(options.OAuthScope, nameof(options.OAuthScope), failures);
-
-                if (options.UseWorkloadIdentity)
-                {
-                    if (!string.IsNullOrWhiteSpace(options.OAuthScope)
-                        && !options.OAuthScope.EndsWith("/.default", StringComparison.Ordinal))
-                    {
-                        failures.Add($"{MqttOptions.SectionName}:{nameof(options.OAuthScope)} must end with /.default for Azure Workload Identity.");
-                    }
-
-                    break;
-                }
-
-                Require(options.OAuthClientId, nameof(options.OAuthClientId), failures);
-                Require(options.OAuthClientSecret, nameof(options.OAuthClientSecret), failures);
-
-                if (string.IsNullOrWhiteSpace(options.TokenEndpoint))
-                {
-                    failures.Add($"{MqttOptions.SectionName}:{nameof(options.TokenEndpoint)} is required for OAuthBearer.");
-                }
-                else if (!Uri.TryCreate(options.TokenEndpoint, UriKind.Absolute, out _))
-                {
-                    failures.Add($"{MqttOptions.SectionName}:{nameof(options.TokenEndpoint)} must be an absolute URI.");
-                }
-
+                // Reuse the Kafka identity, but request a token for the HiveMQ resource app.
+                KafkaOptionsValidator.ValidateOAuthIdentity(
+                    kafkaOptions.Value, options.OAuthScope, MqttOptions.SectionName, failures);
                 break;
 
             case MqttAuthMode.X509:

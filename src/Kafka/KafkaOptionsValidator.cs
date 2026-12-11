@@ -27,31 +27,7 @@ public sealed class KafkaOptionsValidator : IValidateOptions<KafkaOptions>
         switch (options.SaslMechanism)
         {
             case SaslMechanism.OAuthBearer:
-                Require(options.OAuthScope, nameof(options.OAuthScope), failures);
-
-                if (options.UseWorkloadIdentity)
-                {
-                    if (!string.IsNullOrWhiteSpace(options.OAuthScope)
-                        && !options.OAuthScope.EndsWith("/.default", StringComparison.Ordinal))
-                    {
-                        failures.Add($"{KafkaOptions.SectionName}:{nameof(options.OAuthScope)} must end with /.default for Azure Workload Identity.");
-                    }
-
-                    break;
-                }
-
-                Require(options.ClientId, nameof(options.ClientId), failures);
-                Require(options.ClientSecret, nameof(options.ClientSecret), failures);
-
-                if (string.IsNullOrWhiteSpace(options.TokenEndpoint))
-                {
-                    failures.Add($"{KafkaOptions.SectionName}:{nameof(options.TokenEndpoint)} is required for OAuthBearer.");
-                }
-                else if (!Uri.TryCreate(options.TokenEndpoint, UriKind.Absolute, out _))
-                {
-                    failures.Add($"{KafkaOptions.SectionName}:{nameof(options.TokenEndpoint)} must be an absolute URI.");
-                }
-
+                ValidateOAuthIdentity(options, options.OAuthScope, KafkaOptions.SectionName, failures);
                 break;
 
             case SaslMechanism.ScramSha512:
@@ -70,10 +46,62 @@ public sealed class KafkaOptionsValidator : IValidateOptions<KafkaOptions>
             : ValidateOptionsResult.Fail(failures);
     }
 
+    /// <summary>
+    /// Validates the Entra ID identity (client credentials or Workload Identity) configured in the
+    /// <c>KAFKA</c> section, which is shared by the Kafka and MQTT canaries.
+    /// </summary>
+    internal static void ValidateOAuthIdentity(
+        KafkaOptions options,
+        string? oauthScope,
+        string scopeSectionName,
+        ICollection<string> failures)
+    {
+        Require(oauthScope, nameof(options.OAuthScope), scopeSectionName, failures);
+
+        if (options.UseWorkloadIdentity)
+        {
+            if (!string.IsNullOrWhiteSpace(oauthScope)
+                && !oauthScope.EndsWith("/.default", StringComparison.Ordinal))
+            {
+                failures.Add($"{scopeSectionName}:{nameof(options.OAuthScope)} must end with /.default for Azure Workload Identity.");
+            }
+
+            return;
+        }
+
+        RequireEnvironmentVariable(options.ClientId, "CANARY_CLIENTID", failures);
+        RequireEnvironmentVariable(options.ClientSecret, "CANARY_CLIENTSECRET", failures);
+
+        if (string.IsNullOrWhiteSpace(options.TokenEndpoint))
+        {
+            failures.Add($"{KafkaOptions.SectionName}:{nameof(options.TokenEndpoint)} is required for OAuthBearer.");
+        }
+        else if (!Uri.TryCreate(options.TokenEndpoint, UriKind.Absolute, out _))
+        {
+            failures.Add($"{KafkaOptions.SectionName}:{nameof(options.TokenEndpoint)} must be an absolute URI.");
+        }
+    }
+
     private static void Require(string? value, string propertyName, ICollection<string> failures)
+        => Require(value, propertyName, KafkaOptions.SectionName, failures);
+
+    private static void RequireEnvironmentVariable(
+        string? value,
+        string variableName,
+        ICollection<string> failures)
     {
         if (string.IsNullOrWhiteSpace(value))
-            failures.Add($"{KafkaOptions.SectionName}:{propertyName} is required.");
+            failures.Add($"{variableName} is required.");
+    }
+
+    private static void Require(
+        string? value,
+        string propertyName,
+        string sectionName,
+        ICollection<string> failures)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            failures.Add($"{sectionName}:{propertyName} is required.");
     }
 
     private static void RequirePositive(int value, string propertyName, ICollection<string> failures)

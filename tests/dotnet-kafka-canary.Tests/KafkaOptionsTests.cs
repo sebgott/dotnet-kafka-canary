@@ -67,8 +67,8 @@ public sealed class KafkaOptionsTests
         var result = _validator.Validate(null, new KafkaOptions());
 
         Assert.True(result.Failed);
-        Assert.Contains(result.Failures, failure => failure.Contains(nameof(KafkaOptions.ClientId)));
-        Assert.Contains(result.Failures, failure => failure.Contains(nameof(KafkaOptions.ClientSecret)));
+        Assert.Contains("CANARY_CLIENTID is required.", result.Failures);
+        Assert.Contains("CANARY_CLIENTSECRET is required.", result.Failures);
         Assert.Contains(result.Failures, failure => failure.Contains(nameof(KafkaOptions.TokenEndpoint)));
         Assert.Contains(result.Failures, failure => failure.Contains(nameof(KafkaOptions.OAuthScope)));
     }

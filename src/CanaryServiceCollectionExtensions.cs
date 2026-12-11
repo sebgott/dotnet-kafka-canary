@@ -29,6 +29,17 @@ public static class CanaryServiceCollectionExtensions
         services.AddHttpClient();
         var healthChecks = services.AddHealthChecks();
 
+        // The CANARY_* credentials are shared by both canaries. Bind them into KafkaOptions for the existing
+        // token-provider path, even when Kafka is disabled. Each canary requests its own resource scope.
+        services
+            .AddOptions<KafkaOptions>()
+            .BindConfiguration(KafkaOptions.SectionName)
+            .Configure(options =>
+            {
+                options.ClientId = configuration["CANARY_CLIENTID"];
+                options.ClientSecret = configuration["CANARY_CLIENTSECRET"];
+            });
+
         if (kafkaEnabled)
         {
             services.AddKafkaCanary();
@@ -54,20 +65,13 @@ public static class CanaryServiceCollectionExtensions
     {
         services
             .AddOptions<KafkaOptions>()
-            .BindConfiguration(KafkaOptions.SectionName)
             .ValidateOnStart();
         services.AddSingleton<IValidateOptions<KafkaOptions>, KafkaOptionsValidator>();
         services.AddKeyedSingleton<CanaryState>(CanaryKeys.Kafka);
-        services.AddKeyedSingleton<IOAuthTokenProvider>(CanaryKeys.Kafka, (serviceProvider, _) =>
+        services.AddKeyedSingleton<IOAuthTokenProvider>(CanaryKeys.Kafka, (provider, _) =>
         {
-            var options = serviceProvider.GetRequiredService<IOptions<KafkaOptions>>().Value;
-            if (options is { SaslMechanism: SaslMechanism.OAuthBearer, UseWorkloadIdentity: true })
-                return new WorkloadIdentityTokenProvider(new WorkloadIdentityCredential(), options.OAuthScope!);
-
-            return ActivatorUtilities.CreateInstance<ClientCredentialsTokenProvider>(
-                serviceProvider,
-                new OAuthClientCredentials(
-                    "Kafka", options.ClientId!, options.ClientSecret!, options.TokenEndpoint!, options.OAuthScope!));
+            var options = provider.GetRequiredService<IOptions<KafkaOptions>>().Value;
+            return CreateTokenProvider(provider, options.OAuthScope!);
         });
         services.AddSingleton<KafkaClientConfigurationFactory>();
         services.AddSingleton<KafkaClientFactory>();
@@ -84,26 +88,38 @@ public static class CanaryServiceCollectionExtensions
             .ValidateOnStart();
         services.AddSingleton<IValidateOptions<MqttOptions>, MqttOptionsValidator>();
         services.AddKeyedSingleton<CanaryState>(CanaryKeys.Mqtt);
+        services.AddKeyedSingleton<IOAuthTokenProvider>(CanaryKeys.Mqtt, (provider, _) =>
+        {
+            var mqttOptions = provider.GetRequiredService<IOptions<MqttOptions>>().Value;
+            return CreateTokenProvider(provider, mqttOptions.OAuthScope!);
+        });
         services.AddSingleton(serviceProvider =>
         {
             var options = serviceProvider.GetRequiredService<IOptions<MqttOptions>>().Value;
-            IOAuthTokenProvider? tokenProvider = null;
-            if (options.AuthMode == MqttAuthMode.OAuthBearer)
-            {
-                tokenProvider = options.UseWorkloadIdentity
-                    ? new WorkloadIdentityTokenProvider(new WorkloadIdentityCredential(), options.OAuthScope!)
-                    : ActivatorUtilities.CreateInstance<ClientCredentialsTokenProvider>(
-                        serviceProvider,
-                        new OAuthClientCredentials(
-                            "MQTT", options.OAuthClientId!, options.OAuthClientSecret!, options.TokenEndpoint!,
-                            options.OAuthScope!));
-            }
+            var tokenProvider = options.AuthMode == MqttAuthMode.OAuthBearer
+                ? serviceProvider.GetRequiredKeyedService<IOAuthTokenProvider>(CanaryKeys.Mqtt)
+                : null;
 
             return new MqttClientOptionsFactory(options, tokenProvider);
         });
         services.AddSingleton(_ => new MqttClientFactory().CreateMqttClient());
         services.AddHostedService<MqttCanaryService>();
         return services;
+    }
+
+    /// <summary>
+    /// Creates a token provider with the shared identity in <c>KAFKA</c> and the canary-specific resource scope.
+    /// </summary>
+    private static IOAuthTokenProvider CreateTokenProvider(IServiceProvider serviceProvider, string scope)
+    {
+        var options = serviceProvider.GetRequiredService<IOptions<KafkaOptions>>().Value;
+        if (options.UseWorkloadIdentity)
+            return new WorkloadIdentityTokenProvider(new WorkloadIdentityCredential(), scope);
+
+        return ActivatorUtilities.CreateInstance<ClientCredentialsTokenProvider>(
+            serviceProvider,
+            new OAuthClientCredentials(
+                "Entra ID", options.ClientId!, options.ClientSecret!, options.TokenEndpoint!, scope));
     }
 
     private static HealthCheckRegistration CreateHealthCheck(string canary) =>
