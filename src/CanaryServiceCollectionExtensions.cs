@@ -100,7 +100,8 @@ public static class CanaryServiceCollectionExtensions
                 ? serviceProvider.GetRequiredKeyedService<IOAuthTokenProvider>(CanaryKeys.Mqtt)
                 : null;
 
-            return new MqttClientOptionsFactory(options, tokenProvider);
+            return new MqttClientOptionsFactory(
+                options, tokenProvider, serviceProvider.GetRequiredService<ILogger<MqttClientOptionsFactory>>());
         });
         services.AddSingleton(_ => new MqttClientFactory().CreateMqttClient());
         services.AddHostedService<MqttCanaryService>();

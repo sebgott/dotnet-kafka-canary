@@ -87,11 +87,14 @@ spec:
             # keep KAFKA__USEWORKLOADIDENTITY plus MQTT__OAUTHSCOPE.
             # - name: KAFKA__USEWORKLOADIDENTITY
             #   value: "true"
-            # Alternative: HiveMQ ESE file realm user.
+            # Alternative: HiveMQ ESE file realm user (docs/hivemq-setup.md). Remove MQTT__OAUTHSCOPE.
             # - name: MQTT__AUTHMODE
             #   value: "UsernamePassword"
             # - name: MQTT__USERNAME
-            #   value: "mqtt-canary"
+            #   valueFrom:
+            #     secretKeyRef:
+            #       name: mqtt-canary-credentials
+            #       key: username
             # - name: MQTT__PASSWORD
             #   valueFrom:
             #     secretKeyRef:
@@ -108,6 +111,9 @@ spec:
             # Optional: trust a private CA in addition to the system trust store.
             # - name: MQTT__CACERTIFICATEPATH
             #   value: "/etc/mqtt-canary/tls/ca.crt"
+            # Optional: skip the CRL/OCSP revocation check when the pod has no egress to the CA's endpoints.
+            # - name: MQTT__CERTIFICATEREVOCATIONMODE
+            #   value: "NoCheck"
             - name: DOTNET_RUNNING_IN_CONTAINER
               value: "true"
             - name: ASPNETCORE_URLS

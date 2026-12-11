@@ -1,6 +1,7 @@
 using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 using dotnet_kafka_canary.Shared;
+using Microsoft.Extensions.Logging;
 using MQTTnet;
 using MQTTnet.Formatter;
 
@@ -13,7 +14,10 @@ public sealed record MqttConnectOptions(MqttClientOptions ClientOptions, DateTim
 /// Builds MQTT 5 client options per connection attempt, so that rotated certificates and fresh access tokens
 /// are picked up on reconnect.
 /// </summary>
-public sealed class MqttClientOptionsFactory(MqttOptions options, IOAuthTokenProvider? tokenProvider)
+public sealed class MqttClientOptionsFactory(
+    MqttOptions options,
+    IOAuthTokenProvider? tokenProvider,
+    ILogger<MqttClientOptionsFactory>? logger = null)
 {
     public async Task<MqttConnectOptions> CreateAsync(CancellationToken cancellationToken)
     {
@@ -54,20 +58,58 @@ public sealed class MqttClientOptionsFactory(MqttOptions options, IOAuthTokenPro
 
     private MqttClientTlsOptions CreateTlsOptions()
     {
-        var tls = new MqttClientTlsOptionsBuilder().UseTls();
+        var tls = new MqttClientTlsOptionsBuilder()
+            .UseTls()
+            .WithRevocationMode(options.CertificateRevocationMode);
 
         if (options.AuthMode == MqttAuthMode.X509)
             tls.WithClientCertificates(new X509Certificate2Collection(LoadClientCertificate()));
 
+        var trustedCertificates = new X509Certificate2Collection();
+        var useCustomTrust = false;
         if (!string.IsNullOrWhiteSpace(options.CaCertificatePath))
         {
-            var trustedCertificates = new X509Certificate2Collection();
             trustedCertificates.ImportFromPemFile(options.CaCertificatePath);
-            tls.WithCertificateValidationHandler(args =>
-                ValidateServerCertificate(args.Certificate, args.Chain, args.SslPolicyErrors, trustedCertificates));
+            useCustomTrust = true;
         }
 
+        tls.WithCertificateValidationHandler(args =>
+        {
+            var accepted = useCustomTrust
+                ? ValidateServerCertificate(args.Certificate, args.Chain, args.SslPolicyErrors, trustedCertificates)
+                : args.SslPolicyErrors == SslPolicyErrors.None;
+
+            if (!accepted)
+            {
+                var chainStatus = FormatChainStatus(args.Chain);
+                logger?.LogError(
+                    "MQTT TLS certificate rejected for {Host}:{Port}: policy_errors={PolicyErrors} chain_status={ChainStatus} subject={Subject} issuer={Issuer} custom_ca={CustomCa}",
+                    options.Host,
+                    options.Port,
+                    args.SslPolicyErrors,
+                    chainStatus,
+                    args.Certificate?.Subject,
+                    args.Certificate?.Issuer,
+                    useCustomTrust);
+            }
+
+            return accepted;
+        });
+
         return tls.Build();
+    }
+
+    private static string FormatChainStatus(X509Chain? chain)
+    {
+        if (chain is null)
+            return "unavailable";
+
+        if (chain.ChainStatus.Length == 0)
+            return "none";
+
+        return string.Join(
+            "; ",
+            chain.ChainStatus.Select(status => $"{status.Status}: {status.StatusInformation.Trim()}"));
     }
 
     private X509Certificate2 LoadClientCertificate()

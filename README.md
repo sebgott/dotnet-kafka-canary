@@ -296,6 +296,7 @@ roundtrip. Configuration uses the `MQTT` section:
 | `MQTT__HOST` | `localhost` | Broker host name (must match the TLS certificate) |
 | `MQTT__PORT` | `8883` | Broker port |
 | `MQTT__USETLS` | `true` | Use TLS; the server certificate is validated against the system trust store |
+| `MQTT__CERTIFICATEREVOCATIONMODE` | `Online` | `Online`, `Offline` or `NoCheck`. `Online` needs egress to the CA's CRL/OCSP endpoints; use `NoCheck` when the pod cannot reach them |
 | `MQTT__CACERTIFICATEPATH` | – | Optional PEM CA bundle trusted in addition to the system trust store; the root is sufficient when the broker sends its intermediates. The host name is always verified |
 | `MQTT__CLIENTID` | `mqtt-canary-<random>` | Client ID; set to `$(POD_NAME)` so it is stable and unique per pod |
 | `MQTT__TOPIC` | `v1/canary/dotnet-mqtt-canary` | Base topic (no wildcards) |

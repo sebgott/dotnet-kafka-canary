@@ -1,3 +1,4 @@
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using dotnet_kafka_canary.Kafka;
 using dotnet_kafka_canary.Mqtt;
@@ -110,6 +111,21 @@ public sealed class MqttOptionsTests
         Assert.True(result.ClientOptions.ChannelOptions.TlsOptions.UseTls);
         Assert.Equal(options.ClientId, result.ClientOptions.Credentials.GetUserName(result.ClientOptions));
         Assert.Equal("jwt", Encoding.UTF8.GetString(result.ClientOptions.Credentials.GetPassword(result.ClientOptions)));
+    }
+
+    [Fact]
+    public async Task AppliesConfiguredCertificateRevocationMode()
+    {
+        var options = CreateValidOAuthOptions();
+        options.AuthMode = MqttAuthMode.UsernamePassword;
+        options.Username = "dotnet-mqtt-canary";
+        options.Password = "secret";
+        options.CertificateRevocationMode = X509RevocationMode.NoCheck;
+        var factory = new MqttClientOptionsFactory(options, tokenProvider: null);
+
+        var result = await factory.CreateAsync(CancellationToken.None);
+
+        Assert.Equal(X509RevocationMode.NoCheck, result.ClientOptions.ChannelOptions.TlsOptions.RevocationMode);
     }
 
     [Fact]

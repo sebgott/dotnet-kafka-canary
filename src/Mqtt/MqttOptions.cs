@@ -1,3 +1,5 @@
+using System.Security.Cryptography.X509Certificates;
+
 namespace dotnet_kafka_canary.Mqtt;
 
 public enum MqttAuthMode
@@ -19,6 +21,12 @@ public sealed class MqttOptions
 
     /// <summary>Optional PEM file with CA certificates to trust instead of the system trust store.</summary>
     public string? CaCertificatePath { get; set; }
+
+    /// <summary>
+    /// Revocation check for the broker certificate. <c>Online</c> needs egress to the CA's CRL/OCSP endpoints;
+    /// use <c>NoCheck</c> when they are not reachable.
+    /// </summary>
+    public X509RevocationMode CertificateRevocationMode { get; set; } = X509RevocationMode.Online;
 
     /// <summary>Must be unique and stable per instance when using a persistent session.</summary>
     public string ClientId { get; set; } = $"mqtt-canary-{Guid.NewGuid():N}";

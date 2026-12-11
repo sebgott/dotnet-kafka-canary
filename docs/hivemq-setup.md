@@ -289,6 +289,80 @@ into Grafana. The pod template's `prometheus.io/*` annotations make Prometheus
 scrape `/metrics` on port 8080. The "Failure Details" panel needs the pod logs
 to be shipped to Loki.
 
+## Alternative: ESE file realm user (username/password)
+
+If Entra ID is not used, the canary can authenticate as an ESE file realm user.
+Steps 1–3 are then not needed.
+
+1. Generate a password and hash it with the
+   [ESE helper](https://docs.hivemq.com/hivemq-enterprise-security-extension/latest/helper.html#hash)
+   using Argon2id, like the other file realm users. Use a recent ESE release;
+   older helpers do not support `ARGON2ID_<memory>KB`:
+
+   ```bash
+   PASSWORD=$(openssl rand -base64 33 | tr -d '/+=\n' | cut -c1-40)
+   SALT=$(openssl rand -base64 16)
+   echo "$SALT"
+   # -p prompts for the password; enter the value of $PASSWORD.
+   java -jar hivemq-ese-helper.jar hash create -a ARGON2ID_65536KB -i 10 -s "$SALT" -p
+   ```
+
+   Use a separate password for each environment.
+
+2. Add the user to `ese-file-realm.xml` in the staging and prod overlays. Use
+   the helper's output as `password`:
+
+   ```xml
+   <user>
+       <name>dotnet-mqtt-canary</name>
+       <password encoding="Base64"><!-- helper output --></password>
+       <iterations>10</iterations>
+       <salt encoding="Base64"><!-- $SALT --></salt>
+       <algorithm>ARGON2ID_65536KB</algorithm>
+       <permissions>
+           <permission>
+               <topic>v1/canary/dotnet-mqtt-canary/#</topic>
+               <qos>ALL</qos>
+               <activity>ALL</activity>
+               <retain>NOT_RETAINED</retain>
+           </permission>
+       </permissions>
+   </user>
+   ```
+
+   The JWT manager does not recognize a plain username and password, so ESE
+   passes the connection to the file realm.
+
+3. Store the plain-text password in Key Vault as
+   `bn-itx-mqtt-canary-<env>-password`. In `k8s-confluent-platform`, the
+   `mqtt-canary-credentials` ExternalSecret
+   (`base/monitoring/kafka-canary/mqtt-external-secret.yaml`) turns it into a
+   Kubernetes Secret with `username` and `password` keys.
+
+4. Configure the canary:
+
+   ```yaml
+   - name: MQTT__AUTHMODE
+     value: "UsernamePassword"
+   - name: MQTT__USERNAME
+     valueFrom:
+       secretKeyRef:
+         name: mqtt-canary-credentials
+         key: username
+   - name: MQTT__PASSWORD
+     valueFrom:
+       secretKeyRef:
+         name: mqtt-canary-credentials
+         key: password
+   ```
+
+   Remove `MQTT__OAUTHSCOPE`. `CANARY_CLIENTID`, `CANARY_CLIENTSECRET` and the
+   `KAFKA__` settings are needed only by the Kafka canary.
+
+A `stage=connect reason_code=BadUserNameOrPassword` failure means that the
+password in the Secret does not match the hash in `ese-file-realm.xml`, or that
+HiveMQ has not loaded the updated realm yet.
+
 ## Troubleshooting
 
 Failures are logged as
@@ -299,6 +373,7 @@ in `mqtt_canary_disconnects_total{reason}`.
 | Symptom | Likely cause |
 | --- | --- |
 | `stage=connect` with a timeout or `MqttCommunicationException` | No network path to `<host>:8883` (firewall or egress policy), or wrong host or port |
+| `MQTT TLS certificate rejected … chain_status=RevocationStatusUnknown … OfflineRevocation` | The pod cannot download the CA's CRL (for example, egress to `crl3.digicert.com`/`crl4.digicert.com` on port 80 is blocked). Allow that egress, or set `MQTT__CERTIFICATEREVOCATIONMODE=NoCheck` |
 | `stage=connect` with a TLS or certificate error | `MQTT__HOST` does not match the server certificate (for example, you used the in-cluster service name) |
 | `stage=connect` with `reason_code=BadUserNameOrPassword` or `NotAuthorized` | HiveMQ rejected the token: an invalid signature (for example, the resource app uses custom signing keys) or an expired token |
 | `stage=connect` with an `HttpRequestException` or Azure `AuthenticationFailedException` | Getting the token failed: wrong client ID, secret or scope, an expired secret, or a Workload Identity federated credential that does not match the service account |
