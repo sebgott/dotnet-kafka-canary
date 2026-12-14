@@ -1,7 +1,7 @@
 using Confluent.Kafka;
 using Microsoft.Extensions.Options;
 
-namespace dotnet_kafka_canary;
+namespace dotnet_kafka_canary.Kafka;
 
 public sealed class KafkaClients : IDisposable
 {

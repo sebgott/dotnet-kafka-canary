@@ -1,0 +1,168 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mqtt-canary
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mqtt-canary
+  template:
+    metadata:
+      labels:
+        app: mqtt-canary
+        # Required only for KAFKA__USEWORKLOADIDENTITY=true (see below); same identity as the Kafka canary.
+        # azure.workload.identity/use: "true"
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: "8080"
+    spec:
+      # serviceAccountName: itx-sa  # Workload Identity
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: mqtt-canary
+          image: docker.io/sebgot/kafka-canary:0.2.1
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            # Canary toggles: run only the MQTT canary in this deployment.
+            - name: KAFKA__ENABLED
+              value: "false"
+            - name: MQTT__ENABLED
+              value: "true"
+            - name: OTEL_SERVICE_NAME
+              value: "dotnet-mqtt-canary"
+            # HiveMQ MQTTS listener (public certificate, TLS passthrough via Traefik).
+            - name: MQTT__HOST
+              value: "mqtt.staging.ot.eda.banenor.no"
+            - name: MQTT__PORT
+              value: "8883"
+            - name: MQTT__USETLS
+              value: "true"
+            # Stable, unique client ID per pod; required for the persistent session.
+            - name: MQTT__CLIENTID
+              value: "$(POD_NAME)"
+            # The canary publishes to and subscribes on <topic>/<client id>.
+            - name: MQTT__TOPIC
+              value: "v1/canary/dotnet-mqtt-canary"
+            - name: MQTT__QOS
+              value: "1"
+            - name: MQTT__CLEANSTART
+              value: "false"
+            - name: MQTT__SESSIONEXPIRYSECONDS
+              value: "300"
+            - name: MQTT__PRODUCEINTERVALMS
+              value: "1000"
+            # Entra ID JWT sent as the MQTT CONNECT password. Reuses CANARY_CLIENTID/CANARY_CLIENTSECRET and the
+            # KAFKA__ token endpoint, but requests a token for the separate HiveMQ resource app. Assign that
+            # resource app's "hivemq.canary" role to this client identity so it appears in the token's roles claim.
+            - name: MQTT__AUTHMODE
+              value: "OAuthBearer"
+            - name: CANARY_CLIENTID
+              valueFrom:
+                secretKeyRef:
+                  name: dummy-app-details
+                  key: clientId
+            - name: CANARY_CLIENTSECRET
+              valueFrom:
+                secretKeyRef:
+                  name: dummy-app-details
+                  key: clientSecret
+            - name: KAFKA__TOKENENDPOINT
+              value: "https://login.microsoftonline.com/a0662e96-1770-4f05-82d5-6a513fa8b7be/oauth2/v2.0/token"
+            - name: KAFKA__OAUTHSCOPE
+              value: "api://beee626e-b40e-442b-8629-e3563ed7982b/.default"
+            # Application ID URI of the HiveMQ resource app (not the Kafka resource app).
+            - name: MQTT__OAUTHSCOPE
+              value: "api://<hivemq-resource-app-id>/.default"
+            # Alternative: the Kafka canary's Workload Identity (deployment-workload-identity.yaml). Enable the
+            # pod label and service account above, remove CANARY_CLIENTID/CANARY_CLIENTSECRET and
+            # keep KAFKA__USEWORKLOADIDENTITY plus MQTT__OAUTHSCOPE.
+            # - name: KAFKA__USEWORKLOADIDENTITY
+            #   value: "true"
+            # Alternative: HiveMQ ESE file realm user (docs/hivemq-setup.md). Remove MQTT__OAUTHSCOPE.
+            # - name: MQTT__AUTHMODE
+            #   value: "UsernamePassword"
+            # - name: MQTT__USERNAME
+            #   valueFrom:
+            #     secretKeyRef:
+            #       name: mqtt-canary-credentials
+            #       key: username
+            # - name: MQTT__PASSWORD
+            #   valueFrom:
+            #     secretKeyRef:
+            #       name: mqtt-canary-credentials
+            #       key: password
+            # Alternative: X.509 client certificate (ESE uses the subject CN as user and role), e.g. issued by
+            # cert-manager. Mount the certificate secret via the commented volume below.
+            # - name: MQTT__AUTHMODE
+            #   value: "X509"
+            # - name: MQTT__CLIENTCERTIFICATEPATH
+            #   value: "/etc/mqtt-canary/tls/tls.crt"
+            # - name: MQTT__CLIENTKEYPATH
+            #   value: "/etc/mqtt-canary/tls/tls.key"
+            # Optional: trust a private CA in addition to the system trust store.
+            # - name: MQTT__CACERTIFICATEPATH
+            #   value: "/etc/mqtt-canary/tls/ca.crt"
+            # Optional: skip the CRL/OCSP revocation check when the pod has no egress to the CA's endpoints.
+            # - name: MQTT__CERTIFICATEREVOCATIONMODE
+            #   value: "NoCheck"
+            - name: DOTNET_RUNNING_IN_CONTAINER
+              value: "true"
+            - name: ASPNETCORE_URLS
+              value: "http://+:8080"
+            - name: ASPNETCORE_ENVIRONMENT
+              value: "Production"
+            # Optional: export traces to an OpenTelemetry collector.
+            # - name: OTEL_EXPORTER_OTLP_ENDPOINT
+            #   value: "http://otel-collector:4317"
+          # volumeMounts:
+          #   - name: mqtt-client-tls
+          #     mountPath: /etc/mqtt-canary/tls
+          #     readOnly: true
+          readinessProbe:
+            httpGet:
+              port: 8080
+              path: /health/ready
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            limits:
+              cpu: "200m"
+              memory: "256Mi"
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+      # volumes:
+      #   - name: mqtt-client-tls
+      #     secret:
+      #       secretName: mqtt-canary-client-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mqtt-canary
+  labels:
+    app: mqtt-canary
+spec:
+  selector:
+    app: mqtt-canary
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+  type: ClusterIP

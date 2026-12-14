@@ -31,6 +31,12 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            # Canary toggles: Kafka is enabled by default, MQTT is disabled by default.
+            # See deployment-mqtt.yaml for the MQTT (HiveMQ) canary configuration.
+            - name: KAFKA__ENABLED
+              value: "true"
+            - name: MQTT__ENABLED
+              value: "false"
             - name: KAFKA__GROUPID
               value: "itx-test-mi-oauth-$(POD_NAME)"
             - name: KAFKA__SASLMECHANISM

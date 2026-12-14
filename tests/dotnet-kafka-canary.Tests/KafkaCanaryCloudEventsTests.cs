@@ -1,13 +1,13 @@
 using System.Diagnostics;
 using System.Text;
 using Confluent.Kafka;
-using dotnet_kafka_canary.Domain.CloudEvents;
-using dotnet_kafka_canary.Domain.Tracing;
+using dotnet_kafka_canary.Kafka;
+using dotnet_kafka_canary.Shared;
 using Xunit;
 
 namespace dotnet_kafka_canary.Tests;
 
-public sealed class CanaryCloudEventsTests
+public sealed class KafkaCanaryCloudEventsTests
 {
     private static readonly CanaryMessage Message = new(
         "instance-1",
@@ -17,14 +17,14 @@ public sealed class CanaryCloudEventsTests
     [Fact]
     public void WritesCloudEventAttributesAsHeadersAndDataAsValue()
     {
-        var kafkaMessage = CanaryCloudEvents.ToKafkaMessage(Message);
+        var kafkaMessage = KafkaCanaryCloudEvents.ToKafkaMessage(Message);
 
         Assert.Equal("instance-1", kafkaMessage.Key);
         Assert.Equal("1.0", Header(kafkaMessage.Headers, "ce_specversion"));
         Assert.Equal(Message.MessageId.ToString(), Header(kafkaMessage.Headers, "ce_id"));
-        Assert.Equal(CanaryCloudEvents.EventType, Header(kafkaMessage.Headers, "ce_type"));
+        Assert.Equal(KafkaCanaryCloudEvents.EventType, Header(kafkaMessage.Headers, "ce_type"));
         Assert.Equal("urn:dotnet-kafka-canary:instance-1", Header(kafkaMessage.Headers, "ce_source"));
-        Assert.StartsWith(CanaryCloudEvents.DataContentType, Header(kafkaMessage.Headers, "content-type"));
+        Assert.StartsWith(KafkaCanaryCloudEvents.DataContentType, Header(kafkaMessage.Headers, "content-type"));
 
         var value = Encoding.UTF8.GetString(kafkaMessage.Value);
         Assert.DoesNotContain("specversion", value);
@@ -34,9 +34,9 @@ public sealed class CanaryCloudEventsTests
     [Fact]
     public void RoundTripsCanaryMessage()
     {
-        var kafkaMessage = CanaryCloudEvents.ToKafkaMessage(Message);
+        var kafkaMessage = KafkaCanaryCloudEvents.ToKafkaMessage(Message);
 
-        Assert.True(CanaryCloudEvents.TryRead(kafkaMessage, out var cloudEvent, out var data));
+        Assert.True(KafkaCanaryCloudEvents.TryRead(kafkaMessage, out var cloudEvent, out var data));
         Assert.Equal(Message, data);
         Assert.Equal(Message.MessageId.ToString(), cloudEvent.Id);
     }
@@ -51,7 +51,7 @@ public sealed class CanaryCloudEventsTests
             Headers = []
         };
 
-        Assert.False(CanaryCloudEvents.TryRead(kafkaMessage, out _, out _));
+        Assert.False(KafkaCanaryCloudEvents.TryRead(kafkaMessage, out _, out _));
     }
 
     [Fact]
@@ -67,7 +67,7 @@ public sealed class CanaryCloudEventsTests
         using var activity = KafkaCanaryTelemetry.StartProduceActivity("topic", Message.InstanceId, Message.MessageId);
         Assert.NotNull(activity);
 
-        var kafkaMessage = CanaryCloudEvents.ToKafkaMessage(Message, activity);
+        var kafkaMessage = KafkaCanaryCloudEvents.ToKafkaMessage(Message, activity);
         KafkaCanaryTelemetry.Inject(activity, kafkaMessage.Headers);
 
         Assert.Equal(activity.Id, Header(kafkaMessage.Headers, "traceparent"));

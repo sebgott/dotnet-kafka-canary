@@ -1,4 +1,6 @@
 using Confluent.Kafka;
+using dotnet_kafka_canary.Kafka;
+using dotnet_kafka_canary.Shared;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -65,8 +67,8 @@ public sealed class KafkaOptionsTests
         var result = _validator.Validate(null, new KafkaOptions());
 
         Assert.True(result.Failed);
-        Assert.Contains(result.Failures, failure => failure.Contains(nameof(KafkaOptions.ClientId)));
-        Assert.Contains(result.Failures, failure => failure.Contains(nameof(KafkaOptions.ClientSecret)));
+        Assert.Contains("CANARY_CLIENTID is required.", result.Failures);
+        Assert.Contains("CANARY_CLIENTSECRET is required.", result.Failures);
         Assert.Contains(result.Failures, failure => failure.Contains(nameof(KafkaOptions.TokenEndpoint)));
         Assert.Contains(result.Failures, failure => failure.Contains(nameof(KafkaOptions.OAuthScope)));
     }
@@ -178,9 +180,9 @@ public sealed class KafkaOptionsTests
             NullLogger<KafkaClientConfigurationFactory>.Instance);
     }
 
-    private sealed class StubTokenProvider : IKafkaOAuthTokenProvider
+    private sealed class StubTokenProvider : IOAuthTokenProvider
     {
-        public Task<KafkaOAuthToken> FetchTokenAsync(CancellationToken cancellationToken = default)
+        public Task<OAuthToken> FetchTokenAsync(CancellationToken cancellationToken = default)
         {
             throw new NotSupportedException();
         }
